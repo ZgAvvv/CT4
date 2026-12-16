@@ -29,12 +29,12 @@ vi.mock('@ct4/db', () => ({
 
 // Mock @ct4/shared/auth
 vi.mock('@ct4/shared/auth', () => ({
-  verifyToken: vi.fn().mockImplementation(async (token: string) => {
+  verifyToken: vi.fn().mockImplementation((token: string) => {
     if (token.startsWith('access_')) {
       const userId = token.replace('access_', '');
-      return { userId, email: 'test@example.com', role: 'USER', type: 'access' };
+      return Promise.resolve({ userId, email: 'test@example.com', role: 'USER', type: 'access' });
     }
-    return null;
+    return Promise.resolve(null);
   }),
 }));
 
@@ -106,12 +106,14 @@ describe('Auth Middleware', () => {
 
   describe('authMiddleware', () => {
     it('passes valid token and sets user', async () => {
-      mockPrismaUser.findUnique.mockResolvedValueOnce({
-        id: 'user-123',
-        email: 'test@example.com',
-        role: 'USER',
-        isEmailVerified: true,
-      });
+      mockPrismaUser.findUnique.mockResolvedValueOnce(
+        Promise.resolve({
+          id: 'user-123',
+          email: 'test@example.com',
+          role: 'USER',
+          isEmailVerified: true,
+        })
+      );
 
       const { status, body } = await executeRoute('/protected', {
         headers: { Authorization: 'Bearer access_user-123' },
@@ -159,12 +161,14 @@ describe('Auth Middleware', () => {
     });
 
     it('sets user when token is valid', async () => {
-      mockPrismaUser.findUnique.mockResolvedValueOnce({
-        id: 'user-9',
-        email: 'test@example.com',
-        role: 'USER',
-        isEmailVerified: true,
-      });
+      mockPrismaUser.findUnique.mockResolvedValueOnce(
+        Promise.resolve({
+          id: 'user-9',
+          email: 'test@example.com',
+          role: 'USER',
+          isEmailVerified: true,
+        })
+      );
 
       const { status, body } = await executeRoute('/optional', {
         headers: { Authorization: 'Bearer access_user-9' },
@@ -233,10 +237,12 @@ describe('Auth Middleware', () => {
     });
 
     it('attaches organizationId and passes when member', async () => {
-      mockPrismaUserOrganization.findFirst.mockResolvedValueOnce({
-        userId: 'u1',
-        organizationId: 'org-99',
-      });
+      mockPrismaUserOrganization.findFirst.mockResolvedValueOnce(
+        Promise.resolve({
+          userId: 'u1',
+          organizationId: 'org-99',
+        })
+      );
 
       const { status, body } = await executeRoute('/org/mine', {
         headers: { 'x-test-role': 'USER' },

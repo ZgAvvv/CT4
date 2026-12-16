@@ -67,6 +67,28 @@ export function Sidebar() {
             Organizations
           </Link>
         </li>
+        <li>
+          <Link
+            href="/orchestrator"
+            className="flex items-center rounded-md px-3 py-2 text-sm text-slate-300 transition-colors hover:bg-slate-700 hover:text-white"
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              className="mr-2 h-5 w-5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <rect x="2" y="3" width="20" height="14" rx="2" />
+              <path d="M8 21h8" />
+              <path d="M12 17v4" />
+            </svg>
+            Orchestrator
+          </Link>
+        </li>
       </ul>
     </nav>
   );

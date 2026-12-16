@@ -1,8 +1,49 @@
+import type { Context } from 'grammy';
+import { Bot } from 'grammy';
 import PQueue from 'p-queue';
 
+import { prisma } from '@ct4/db';
 import { APP_NAME, generateId, sleep } from '@ct4/shared';
 
-type JobName = 'noop';
+// API Response types
+interface ApiResponse<T> {
+  success: boolean;
+  data?: T;
+  error?: { message: string };
+}
+
+interface TaskResponse {
+  id: string;
+  title: string;
+  prompt?: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+  subTasks: SubTaskResponse[];
+}
+
+interface SubTaskResponse {
+  id: string;
+  taskId: string;
+  agent?: string;
+  branch?: string;
+  status: string;
+  logs?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface PaginatedTasksResponse {
+  tasks: TaskResponse[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+type JobName = 'noop' | 'orchestrate';
 
 interface QueueItem {
   id: string;
@@ -15,6 +56,69 @@ const queue = new PQueue({ concurrency: Number(process.env['WORKER_CONCURRENCY']
 const pending = new Set<QueueItem>();
 const maxAttempts = Number(process.env['WORKER_MAX_ATTEMPTS'] ?? 3);
 const shutdownSignals = ['SIGINT', 'SIGTERM'] as const;
+
+// Telegram Bot Configuration
+const TELEGRAM_BOT_TOKEN = process.env['TELEGRAM_BOT_TOKEN'];
+const TELEGRAM_ALLOWED_USER_ID =
+  process.env['TELEGRAM_ALLOWED_USER_ID']?.split(',').map((id) => id.trim()) ?? [];
+const API_BASE_URL = process.env['API_BASE_URL'] ?? 'http://localhost:4000';
+
+let bot: Bot<Context> | null = null;
+
+if (TELEGRAM_BOT_TOKEN) {
+  bot = new Bot(TELEGRAM_BOT_TOKEN);
+
+  // Security middleware: only allow messages from permitted user IDs
+  bot.use(async (ctx, next) => {
+    const userId = ctx.from?.id.toString();
+    if (
+      !userId ||
+      TELEGRAM_ALLOWED_USER_ID.length === 0 ||
+      !TELEGRAM_ALLOWED_USER_ID.includes(userId)
+    ) {
+      console.warn(`[telegram] Unauthorized access attempt from user ${userId}`);
+      return;
+    }
+    await next();
+  });
+
+  // Handle /run command or plain text message
+  bot.on('message:text', async (ctx) => {
+    const text = ctx.message.text.trim();
+    const userId = ctx.from?.id.toString() ?? 'unknown';
+
+    if (text.startsWith('/run ') || text.startsWith('/run@')) {
+      const prompt = text.replace(/^\/run(@\w+)?\s*/, '').trim();
+      if (!prompt) {
+        await ctx.reply('Usage: /run <prompt>');
+        return;
+      }
+      await handleRunCommand(ctx, prompt, userId);
+    } else if (text === '/status') {
+      await handleStatusCommand(ctx);
+    } else if (text === '/start' || text === '/help') {
+      await ctx.reply(
+        'CT4 Orchestrator Bot\n\n' +
+          'Commands:\n' +
+          '/run <prompt> - Start a new orchestration task\n' +
+          '/status - Show 5 latest tasks with subtask statuses\n' +
+          '/help - Show this help message'
+      );
+    }
+  });
+
+  // Start bot in long-polling mode
+  bot
+    .start()
+    .then(() => {
+      console.log('[telegram] Bot started in long-polling mode');
+    })
+    .catch((error) => {
+      console.error('[telegram] Failed to start bot:', error);
+    });
+} else {
+  console.warn('[telegram] TELEGRAM_BOT_TOKEN not set, bot disabled');
+}
 
 function enqueue(name: JobName, payload: unknown): QueueItem {
   const item: QueueItem = { id: generateId(), name, payload, attempts: 0 };
@@ -32,6 +136,10 @@ async function processJob(item: QueueItem): Promise<void> {
 
   try {
     console.log(`[worker] job ${item.id} (${item.name}) executing`, item.payload ?? '');
+
+    if (item.name === 'orchestrate') {
+      await processOrchestrateJob(item);
+    }
   } catch (error: unknown) {
     if (item.attempts < maxAttempts) {
       const backoffMs = 500 * 2 ** (item.attempts - 1);
@@ -45,25 +153,230 @@ async function processJob(item: QueueItem): Promise<void> {
         `[worker] job ${item.id} (${item.name}) dead-lettered after ${maxAttempts} attempts`,
         error
       );
+      // Notify on failure
+      if (item.name === 'orchestrate') {
+        await notifyTelegramOnFailure(item);
+      }
     }
   } finally {
     pending.delete(item);
   }
 }
 
+async function processOrchestrateJob(item: QueueItem): Promise<void> {
+  const payload = item.payload as { taskId: string; prompt: string; title?: string };
+
+  try {
+    // Call the orchestrate API to start the task
+    const response = await fetch(`${API_BASE_URL}/api/orchestrate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: payload.prompt,
+        title: payload.title ?? payload.prompt.slice(0, 100),
+      }),
+    });
+
+    const data = (await response.json()) as ApiResponse<TaskResponse>;
+    if (!data.success) {
+      throw new Error(data.error?.message ?? 'Failed to create task');
+    }
+
+    const taskId = data.data!.id;
+    console.log(`[worker] Created orchestrate task: ${taskId}`);
+
+    // Poll for task completion
+    await pollTaskStatus(taskId, item);
+  } catch (error) {
+    console.error(`[worker] Orchestrate job failed:`, error);
+    throw error;
+  }
+}
+
+async function pollTaskStatus(taskId: string, _item: QueueItem): Promise<void> {
+  const maxPolls = 300; // 5 minutes with 1s interval
+  let polls = 0;
+
+  while (polls < maxPolls) {
+    await sleep(1000);
+    polls++;
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/orchestrate/${taskId}`);
+      const data = (await response.json()) as ApiResponse<TaskResponse>;
+
+      if (!data.success) {
+        console.warn(`[worker] Failed to fetch task status:`, data.error);
+        continue;
+      }
+
+      const task = data.data!;
+
+      // Check for completed subtasks and notify
+      for (const subtask of task.subTasks) {
+        if (subtask.status === 'DONE' || subtask.status === 'FAILED') {
+          // Check if we already notified (could track in DB, for now notify on each poll)
+          await notifyTelegramOnSubtaskComplete(task, subtask);
+        }
+      }
+
+      // Check if all subtasks are done/failed
+      const allDone = task.subTasks.every((st) => st.status === 'DONE' || st.status === 'FAILED');
+
+      if (allDone && task.subTasks.length > 0) {
+        console.log(`[worker] Task ${taskId} completed`);
+        break;
+      }
+
+      // Update task status in DB
+      await prisma.task.update({
+        where: { id: taskId },
+        data: {
+          status: task.subTasks.some((st) => st.status === 'RUNNING') ? 'RUNNING' : 'QUEUED',
+        },
+      });
+    } catch (error) {
+      console.error(`[worker] Error polling task ${taskId}:`, error);
+    }
+  }
+}
+
+async function notifyTelegramOnSubtaskComplete(
+  task: TaskResponse,
+  subtask: SubTaskResponse
+): Promise<void> {
+  if (!bot || TELEGRAM_ALLOWED_USER_ID.length === 0) return;
+
+  const logPreview = subtask.logs ? subtask.logs.slice(-500) : 'No logs';
+  const message =
+    `📋 Subtask ${subtask.status === 'DONE' ? '✅ Completed' : '❌ Failed'}\n` +
+    `Task: ${task.title}\n` +
+    `Agent: ${subtask.agent ?? 'unknown'}\n` +
+    `Branch: ${subtask.branch ?? 'N/A'}\n` +
+    `Status: ${subtask.status}\n` +
+    `Logs (last 500 chars):\n\`\`\`\n${logPreview}\n\`\`\``;
+
+  for (const userId of TELEGRAM_ALLOWED_USER_ID) {
+    try {
+      await bot.api.sendMessage(userId, message, { parse_mode: 'Markdown' });
+    } catch (error) {
+      console.error(`[telegram] Failed to send notification to ${userId}:`, error);
+    }
+  }
+}
+
+async function notifyTelegramOnFailure(item: QueueItem): Promise<void> {
+  if (!bot || TELEGRAM_ALLOWED_USER_ID.length === 0) return;
+
+  const payload = item.payload as { prompt: string; title?: string };
+  const message =
+    `❌ Orchestration Task Failed\n` +
+    `Title: ${payload.title ?? payload.prompt.slice(0, 100)}\n` +
+    `Max attempts (${maxAttempts}) exceeded.`;
+
+  for (const userId of TELEGRAM_ALLOWED_USER_ID) {
+    try {
+      await bot.api.sendMessage(userId, message);
+    } catch (error) {
+      console.error(`[telegram] Failed to send failure notification to ${userId}:`, error);
+    }
+  }
+}
+
+async function handleRunCommand(ctx: Context, prompt: string, _userId: string): Promise<void> {
+  try {
+    const response = await fetch(`${API_BASE_URL}/api/orchestrate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt, title: prompt.slice(0, 100) }),
+    });
+
+    const data = (await response.json()) as ApiResponse<TaskResponse>;
+    if (!data.success) {
+      await ctx.reply(`❌ Failed to create task: ${data.error?.message ?? 'Unknown error'}`);
+      return;
+    }
+
+    const taskId = data.data!.id;
+    await ctx.reply(
+      `✅ Task created successfully!\n` +
+        `Task ID: \`${taskId}\`\n` +
+        `Title: ${prompt.slice(0, 100)}\n\n` +
+        `Use /status to check progress.`
+    );
+  } catch (error) {
+    console.error('[telegram] Error handling /run:', error);
+    await ctx.reply('❌ Internal error occurred');
+  }
+}
+
+async function handleStatusCommand(ctx: Context): Promise<void> {
+  try {
+    const response = await fetch(`${API_BASE_URL}/api/orchestrate?limit=5`);
+    const data = (await response.json()) as ApiResponse<PaginatedTasksResponse>;
+
+    if (!data.success || !data.data?.tasks.length) {
+      await ctx.reply('No tasks found.');
+      return;
+    }
+
+    let message = '📊 Latest 5 Tasks:\n\n';
+
+    for (const task of data.data.tasks) {
+      const statusEmoji =
+        task.status === 'DONE'
+          ? '✅'
+          : task.status === 'FAILED'
+            ? '❌'
+            : task.status === 'RUNNING'
+              ? '🔄'
+              : '⏳';
+
+      message += `${statusEmoji} ${task.title.slice(0, 50)}... (${task.status})\n`;
+      message += `   ID: \`${task.id}\`\n`;
+
+      if (task.subTasks.length > 0) {
+        for (const st of task.subTasks) {
+          const stEmoji =
+            st.status === 'DONE'
+              ? '✅'
+              : st.status === 'FAILED'
+                ? '❌'
+                : st.status === 'RUNNING'
+                  ? '🔄'
+                  : '⏳';
+          message += `   ${stEmoji} ${st.agent ?? 'unknown'} - ${st.status}\n`;
+        }
+      }
+      message += '\n';
+    }
+
+    await ctx.reply(message, { parse_mode: 'Markdown' });
+  } catch (error) {
+    console.error('[telegram] Error handling /status:', error);
+    await ctx.reply('❌ Failed to fetch status');
+  }
+}
+
 function shutdown(signal: string): void {
   console.log(`[worker] received ${signal}, draining ${pending.size} pending job(s)...`);
   queue.clear();
-  queue
+  void queue
     .onIdle()
     .then(() => {
       console.log(`[worker] drain complete, exiting.`);
+      if (bot) {
+        void bot.stop();
+      }
       process.exit(0);
     })
     .catch(() => process.exit(1));
 
   setTimeout(() => {
     console.error(`[worker] drain timeout, force exit.`);
+    if (bot) {
+      void bot.stop();
+    }
     process.exit(1);
   }, 30_000).unref();
 }
@@ -73,7 +386,7 @@ async function main(): Promise<void> {
   console.log(`[worker] ${APP_NAME} worker started`);
   shutdownSignals.forEach((signal) => process.on(signal, () => shutdown(signal)));
 
-  // TODO: replace with a real queue transport (BullMQ, Vercel Queues, SQS, ...)
+  // Demo job
   enqueue('noop', { demo: true });
 }
 

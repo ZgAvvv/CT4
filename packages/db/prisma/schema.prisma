@@ -8,25 +8,25 @@ datasource db {
 }
 
 model User {
-  id              String       @id @default(cuid())
-  email           String       @unique
+  id              String    @id @default(cuid())
+  email           String    @unique
   name            String?
-  passwordHash    String       @map("password_hash")
-  avatarUrl       String?      @map("avatar_url")
-  role            UserRole     @default(USER)
-  emailVerified   Boolean      @default(false) @map("email_verified")
-  isEmailVerified Boolean      @default(false) @map("is_email_verified")
-  lastLoginAt     DateTime?    @map("last_login_at")
-  loginIp         String?      @map("login_ip")
-  loginUserAgent  String?      @map("login_user_agent")
-  createdAt       DateTime     @default(now()) @map("created_at")
-  updatedAt       DateTime     @updatedAt @map("updated_at")
-  deletedAt       DateTime?    @map("deleted_at")
+  passwordHash    String    @map("password_hash")
+  avatarUrl       String?   @map("avatar_url")
+  role            UserRole  @default(USER)
+  emailVerified   Boolean   @default(false) @map("email_verified")
+  isEmailVerified Boolean   @default(false) @map("is_email_verified")
+  lastLoginAt     DateTime? @map("last_login_at")
+  loginIp         String?   @map("login_ip")
+  loginUserAgent  String?   @map("login_user_agent")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  deletedAt       DateTime? @map("deleted_at")
 
-  sessions        Session[]
-  accounts        Account[]
-  organizations   UserOrganization[]
-  teams           UserTeam[]
+  sessions      Session[]
+  accounts      Account[]
+  organizations UserOrganization[]
+  teams         UserTeam[]
 
   @@index([email])
   @@index([createdAt])
@@ -34,44 +34,44 @@ model User {
 }
 
 model Organization {
-  id          String             @id @default(cuid())
-  name        String             @unique
-  slug        String             @unique
+  id          String    @id @default(cuid())
+  name        String    @unique
+  slug        String    @unique
   description String?
-  createdAt   DateTime           @default(now()) @map("created_at")
-  updatedAt   DateTime           @updatedAt @map("updated_at")
-  deletedAt   DateTime?          @map("deleted_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
 
-  members     UserOrganization[]
-  teams       Team[]
+  members UserOrganization[]
+  teams   Team[]
 
   @@index([slug])
   @@map("organizations")
 }
 
 model Team {
-  id             String      @id @default(cuid())
+  id             String   @id @default(cuid())
   name           String
-  organizationId String      @map("organization_id")
-  createdAt      DateTime    @default(now()) @map("created_at")
-  updatedAt      DateTime    @updatedAt @map("updated_at")
+  organizationId String   @map("organization_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
 
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  members        UserTeam[]
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  members      UserTeam[]
 
   @@index([organizationId])
   @@map("teams")
 }
 
 model UserOrganization {
-  id             String       @id @default(cuid())
-  userId         String       @map("user_id")
-  organizationId String       @map("organization_id")
-  role           OrgRole      @default(MEMBER)
-  createdAt      DateTime     @default(now()) @map("created_at")
+  id             String   @id @default(cuid())
+  userId         String   @map("user_id")
+  organizationId String   @map("organization_id")
+  role           OrgRole  @default(MEMBER)
+  createdAt      DateTime @default(now()) @map("created_at")
 
-  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@unique([userId, organizationId])
   @@index([userId])
@@ -85,8 +85,8 @@ model UserTeam {
   teamId    String   @map("team_id")
   createdAt DateTime @default(now()) @map("created_at")
 
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  team      Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
 
   @@unique([userId, teamId])
   @@index([userId])
@@ -148,4 +148,45 @@ enum OrgRole {
   ADMIN
   MEMBER
   VIEWER
+}
+
+model Task {
+  id        String     @id @default(cuid())
+  title     String
+  prompt    String?
+  status    TaskStatus @default(QUEUED)
+  createdAt DateTime   @default(now()) @map("created_at")
+  updatedAt DateTime   @updatedAt @map("updated_at")
+
+  subTasks SubTask[]
+}
+
+model SubTask {
+  id        String        @id @default(cuid())
+  taskId    String        @map("task_id")
+  agent     String?       @map("agent")
+  branch    String?       @map("branch")
+  status    SubTaskStatus @default(QUEUED)
+  logs      String?       @map("logs")
+  createdAt DateTime      @default(now()) @map("created_at")
+  updatedAt DateTime      @updatedAt @map("updated_at")
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+  @@index([status])
+}
+
+enum TaskStatus {
+  QUEUED
+  RUNNING
+  DONE
+  FAILED
+}
+
+enum SubTaskStatus {
+  QUEUED
+  RUNNING
+  DONE
+  FAILED
 }
