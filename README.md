@@ -1,6 +1,7 @@
 # CT4 — Monorepo
 
-Production-grade **pnpm + Turborepo** monorepo, thiết kế cho hai AI agent (Codex + Claude Code) cùng làm việc trên một dự án.
+Production-grade **pnpm + Turborepo** monorepo, thiết kế cho hai AI agent (Codex + Claude Code) cùng làm việc trên một
+dự án.
 
 ## Cấu trúc
 
@@ -25,6 +26,19 @@ packages/
 
 ## Cài đặt & chạy dev
 
+### 🚀 1 lệnh duy nhất (khuyên dùng)
+
+```bash
+pnpm setup
+```
+
+Script này tự động: `pnpm install` → copy `.env.example` → `prisma generate` → `db push` → `build` → `typecheck` →
+`test`.
+
+---
+
+### Thủ công (nếu cần tùy biến)
+
 ```bash
 pnpm install
 cp .env.example .env   # sửa DATABASE_URL
@@ -43,16 +57,17 @@ pnpm --filter @ct4/worker dev
 
 ## Scripts chính (root)
 
-| Script | Mô tả |
-| --- | --- |
-| `pnpm dev` | Chạy 3 app song song (concurrently + turbo) |
-| `pnpm build` | Build mọi package/app (turbo, cache incremental) |
-| `pnpm lint` / `lint:fix` | ESLint mọi workspace |
-| `pnpm typecheck` | `tsc --noEmit` mọi workspace |
-| `pnpm test` / `test:watch` | Vitest |
-| `pnpm db:migrate` / `db:studio` | Prisma migrate / studio |
-| `pnpm changeset` | Ghi changeset cho release |
-| `pnpm release` | `changeset publish` |
+| Script                          | Mô tả                                                       |
+| ------------------------------- | ----------------------------------------------------------- |
+| `pnpm setup`                    | **1 lệnh: install + env + db + build + test** (khuyên dùng) |
+| `pnpm dev`                      | Chạy 3 app song song (concurrently + turbo)                 |
+| `pnpm build`                    | Build mọi package/app (turbo, cache incremental)            |
+| `pnpm lint` / `lint:fix`        | ESLint mọi workspace                                        |
+| `pnpm typecheck`                | `tsc --noEmit` mọi workspace                                |
+| `pnpm test` / `test:watch`      | Vitest                                                      |
+| `pnpm db:migrate` / `db:studio` | Prisma migrate / studio                                     |
+| `pnpm changeset`                | Ghi changeset cho release                                   |
+| `pnpm release`                  | `changeset publish`                                         |
 
 ## Quy ước
 
