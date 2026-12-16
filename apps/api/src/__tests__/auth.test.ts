@@ -25,7 +25,7 @@ vi.mock('@ct4/db', () => {
   const mockPrisma = {
     user: mockPrismaUser,
     session: mockPrismaSession,
-    $transaction: vi.fn().mockImplementation(async (callback: (tx: unknown) => unknown) => {
+    $transaction: vi.fn().mockImplementation((callback: (tx: unknown) => unknown) => {
       const mockUser = {
         id: 'user-123',
         email: 'test@example.com',
@@ -34,17 +34,19 @@ vi.mock('@ct4/db', () => {
         isEmailVerified: false,
         createdAt: new Date(),
       };
-      return callback({
-        user: {
-          create: vi.fn().mockResolvedValue(mockUser),
-        },
-        organization: {
-          create: vi.fn().mockResolvedValue({ id: 'org-123' }),
-        },
-        userOrganization: {
-          create: vi.fn().mockResolvedValue({}),
-        },
-      });
+      return Promise.resolve(
+        callback({
+          user: {
+            create: vi.fn().mockResolvedValue(mockUser),
+          },
+          organization: {
+            create: vi.fn().mockResolvedValue({ id: 'org-123' }),
+          },
+          userOrganization: {
+            create: vi.fn().mockResolvedValue({}),
+          },
+        })
+      );
     }),
     $disconnect: vi.fn().mockResolvedValue(undefined),
   };
@@ -53,24 +55,30 @@ vi.mock('@ct4/db', () => {
 
 // Mock @ct4/shared/auth
 vi.mock('@ct4/shared/auth', () => ({
-  hashPassword: vi.fn().mockImplementation(async (password: string) => `hashed_${password}`),
+  hashPassword: vi
+    .fn()
+    .mockImplementation((password: string) => Promise.resolve(`hashed_${password}`)),
   comparePassword: vi
     .fn()
-    .mockImplementation(async (password: string, hash: string) => hash === `hashed_${password}`),
-  generateTokenPair: vi.fn().mockImplementation(async (payload: JWTPayload) => ({
-    accessToken: `access_${payload.userId}`,
-    refreshToken: `refresh_${payload.userId}`,
-  })),
-  verifyToken: vi.fn().mockImplementation(async (token: string) => {
+    .mockImplementation((password: string, hash: string) =>
+      Promise.resolve(hash === `hashed_${password}`)
+    ),
+  generateTokenPair: vi.fn().mockImplementation((payload: JWTPayload) =>
+    Promise.resolve({
+      accessToken: `access_${payload.userId}`,
+      refreshToken: `refresh_${payload.userId}`,
+    })
+  ),
+  verifyToken: vi.fn().mockImplementation((token: string) => {
     if (token.startsWith('refresh_')) {
       const userId = token.replace('refresh_', '');
-      return { userId, email: 'test@example.com', role: 'USER', type: 'refresh' };
+      return Promise.resolve({ userId, email: 'test@example.com', role: 'USER', type: 'refresh' });
     }
     if (token.startsWith('access_')) {
       const userId = token.replace('access_', '');
-      return { userId, email: 'test@example.com', role: 'USER', type: 'access' };
+      return Promise.resolve({ userId, email: 'test@example.com', role: 'USER', type: 'access' });
     }
-    return null;
+    return Promise.resolve(null);
   }),
   JWTPayload: {} as JWTPayload,
 }));
