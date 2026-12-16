@@ -1,0 +1,36 @@
+{
+  "name": "@ct4/config",
+  "version": "1.0.0",
+  "private": true,
+  "main": "./tsconfig.json",
+  "types": "./tsconfig.json",
+  "exports": {
+    "./eslint": "./eslint.config.mjs",
+    "./prettier": "./prettier.config.mjs",
+    "./typescript": "./tsconfig.json",
+    "./typescript/react-library": "./tsconfig.react-library.json",
+    "./typescript/next": "./tsconfig.next.json"
+  },
+  "scripts": {
+    "lint": "eslint . --ignore-pattern 'eslint.config.mjs' --ignore-pattern 'prettier.config.mjs' --ignore-pattern '*.tsconfig.*' --ignore-pattern 'node_modules' --ignore-pattern 'dist' --ignore-pattern '.turbo'",
+    "lint:fix": "eslint . --fix --ignore-pattern 'eslint.config.mjs' --ignore-pattern 'prettier.config.mjs' --ignore-pattern '*.tsconfig.*' --ignore-pattern 'node_modules' --ignore-pattern 'dist' --ignore-pattern '.turbo'",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "clean": "rm -rf dist .turbo node_modules"
+  },
+  "devDependencies": {
+    "@types/eslint": "^8.56.0",
+    "@typescript-eslint/eslint-plugin": "^7.12.0",
+    "@typescript-eslint/parser": "^7.12.0",
+    "eslint": "catalog:",
+    "eslint-config-prettier": "^9.1.0",
+    "eslint-plugin-import": "^2.29.1",
+    "eslint-plugin-prettier": "^5.1.3",
+    "eslint-plugin-unused-imports": "^3.2.0",
+    "prettier": "catalog:",
+    "prettier-plugin-packagejson": "^2.5.0",
+    "typescript": "catalog:",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "catalog:"
+  }
+}

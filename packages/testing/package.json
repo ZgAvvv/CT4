@@ -1,0 +1,24 @@
+{
+  "name": "@ct4/testing",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "clean": "rm -rf .turbo node_modules"
+  },
+  "dependencies": {
+    "@ct4/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@ct4/config": "workspace:*",
+    "@types/node": "^20.12.12",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

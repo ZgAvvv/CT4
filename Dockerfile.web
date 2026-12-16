@@ -1,0 +1,41 @@
+FROM node:22-alpine AS builder
+
+WORKDIR /app
+
+# Install dependencies
+COPY package.json pnpm-lock.yaml* ./
+RUN npm install -g pnpm && pnpm install --frozen-lockfile
+
+# Copy source code
+COPY apps/web/ ./apps/web/
+
+# Build Next.js app
+WORKDIR /app/apps/web
+RUN pnpm build
+
+# Production stage
+FROM node:22-alpine AS runtime
+
+WORKDIR /app
+
+# Create non-root user
+RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+
+# Copy built output
+COPY --from=builder /app/apps/web/.next ./.next
+COPY --from=builder /app/apps/web/package.json ./
+COPY --from=builder /app/apps/web/next.config.js ./
+COPY --from=builder /app/apps/public ./public
+
+# Set production environment
+ENV NODE_ENV=production
+ENV NEXT_PUBLIC_URL=http://localhost:3000
+
+# Expose port
+EXPOSE 3000
+
+# Set non-root user
+USER appuser
+
+# Start Next.js
+CMD ["npm", "start"]

@@ -1,0 +1,38 @@
+{
+  "name": "@ct4/web",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev -p 3000",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "lint:fix": "next lint --fix",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "clean": "rm -rf .next dist .turbo node_modules"
+  },
+  "dependencies": {
+    "@ct4/shared": "workspace:*",
+    "@ct4/ui": "workspace:*",
+    "@sentry/browser": "^11.27.0",
+    "next": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@ct4/config": "workspace:*",
+    "@sentry/nextjs": "^11.27.0",
+    "@sentry/node": "^11.27.0",
+    "@types/node": "^20.12.12",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "autoprefixer": "^10.4.19",
+    "postcss": "^8.4.38",
+    "tailwindcss": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

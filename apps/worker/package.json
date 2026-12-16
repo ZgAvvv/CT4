@@ -1,0 +1,29 @@
+{
+  "name": "@ct4/worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsup src/index.ts --format esm",
+    "start": "node dist/index.js",
+    "lint": "eslint . --ext .ts",
+    "lint:fix": "eslint . --ext .ts --fix",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "clean": "rm -rf dist .turbo node_modules"
+  },
+  "dependencies": {
+    "@ct4/shared": "workspace:*",
+    "@ct4/db": "workspace:*",
+    "p-queue": "^8.0.1"
+  },
+  "devDependencies": {
+    "@ct4/config": "workspace:*",
+    "@types/node": "^20.12.12",
+    "tsx": "^4.11.0",
+    "tsup": "^8.1.0",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

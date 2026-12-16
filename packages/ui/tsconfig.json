@@ -1,0 +1,10 @@
+{
+  "extends": "@ct4/config/typescript/react-library",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "rootDir": "src",
+    "noEmit": true
+  },
+  "include": ["src"],
+  "references": []
+}
