@@ -3,7 +3,12 @@ import { Bot } from 'grammy';
 import PQueue from 'p-queue';
 
 import { prisma } from '@ct4/db';
+import { TaskStatus, SubTaskStatus } from '@ct4/db';
+import type { Task } from '@ct4/db';
 import { APP_NAME, generateId, sleep } from '@ct4/shared';
+
+import { FreeLLMApiClient } from './integrations/freeLLMApi.js';
+import type { FreeLLMApiSubTaskResponse } from './integrations/freeLLMApi.js';
 
 // API Response types
 interface ApiResponse<T> {
@@ -33,6 +38,16 @@ interface SubTaskResponse {
   updatedAt: string;
 }
 
+interface FreeLLMApiTaskResponse {
+  id: string;
+  status: string;
+  prompt?: string;
+  title?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  subTasks?: FreeLLMApiSubTaskResponse[];
+}
+
 interface PaginatedTasksResponse {
   tasks: TaskResponse[];
   pagination: {
@@ -43,6 +58,19 @@ interface PaginatedTasksResponse {
   };
 }
 
+// FreeLLMAPI Configuration
+const FREE_LLM_API_KEY = process.env['FREE_LLM_API_KEY'] ?? '';
+const FREE_LLM_API_URL = process.env['FREE_LLM_API_URL'] ?? 'https://api.freellm.com';
+const FREE_LLM_MODEL = process.env['FREE_LLM_MODEL'] ?? 'gpt-4o-mini';
+
+// Initialize FreeLLMAPI client
+const freeLLMApiClient: FreeLLMApiClient = new FreeLLMApiClient({
+  apiKey: FREE_LLM_API_KEY,
+  apiUrl: FREE_LLM_API_URL,
+  model: FREE_LLM_MODEL,
+});
+
+// Job types
 type JobName = 'noop' | 'orchestrate';
 
 interface QueueItem {
@@ -167,33 +195,37 @@ async function processOrchestrateJob(item: QueueItem): Promise<void> {
   const payload = item.payload as { taskId: string; prompt: string; title?: string };
 
   try {
-    // Call the orchestrate API to start the task
-    const response = await fetch(`${API_BASE_URL}/api/orchestrate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        prompt: payload.prompt,
-        title: payload.title ?? payload.prompt.slice(0, 100),
-      }),
-    });
+    // Send the task to FreeLLMAPI for processing
+    const now = new Date();
+    const task: Task = {
+      id: payload.taskId,
+      title: payload.title ?? payload.prompt.slice(0, 100),
+      prompt: payload.prompt,
+      status: TaskStatus.QUEUED,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const response = (await freeLLMApiClient.sendTask(task)) as {
+      status: string;
+      message?: string;
+    };
 
-    const data = (await response.json()) as ApiResponse<TaskResponse>;
-    if (!data.success) {
-      throw new Error(data.error?.message ?? 'Failed to create task');
+    if (response.status !== 'success') {
+      throw new Error(response.message ?? 'Failed to send task to FreeLLMAPI');
     }
 
-    const taskId = data.data!.id;
-    console.log(`[worker] Created orchestrate task: ${taskId}`);
+    const taskId = payload.taskId;
+    console.log(`[worker] Sent task ${taskId} to FreeLLMAPI`);
 
-    // Poll for task completion
-    await pollTaskStatus(taskId, item);
-  } catch (error) {
+    // Poll for task completion from FreeLLMAPI
+    await pollTaskStatusFromFreeLLMApi(taskId, item);
+  } catch (error: unknown) {
     console.error(`[worker] Orchestrate job failed:`, error);
     throw error;
   }
 }
 
-async function pollTaskStatus(taskId: string, _item: QueueItem): Promise<void> {
+async function pollTaskStatusFromFreeLLMApi(taskId: string, _item: QueueItem): Promise<void> {
   const maxPolls = 300; // 5 minutes with 1s interval
   let polls = 0;
 
@@ -202,65 +234,52 @@ async function pollTaskStatus(taskId: string, _item: QueueItem): Promise<void> {
     polls++;
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/orchestrate/${taskId}`);
-      const data = (await response.json()) as ApiResponse<TaskResponse>;
+      const response = (await freeLLMApiClient.pollTaskStatus(taskId)) as {
+        status: string;
+        message?: string;
+        data?: FreeLLMApiTaskResponse;
+      };
 
-      if (!data.success) {
-        console.warn(`[worker] Failed to fetch task status:`, data.error);
+      if (response.status !== 'success') {
+        console.warn(`[worker] Failed to poll task status from FreeLLMAPI:`, response.message);
         continue;
       }
 
-      const task = data.data!;
+      const taskData = response.data;
+      if (!taskData) {
+        continue;
+      }
 
       // Check for completed subtasks and notify
-      for (const subtask of task.subTasks) {
-        if (subtask.status === 'DONE' || subtask.status === 'FAILED') {
-          // Check if we already notified (could track in DB, for now notify on each poll)
-          await notifyTelegramOnSubtaskComplete(task, subtask);
+      if (taskData.subTasks) {
+        for (const subtask of taskData.subTasks) {
+          if (subtask.status === 'DONE' || subtask.status === 'FAILED') {
+            // Check if we already notified (could track in DB, for now notify on each poll)
+            await notifyTelegramOnSubtaskCompleteFromFreeLLMApi(taskId, subtask);
+          }
         }
       }
 
       // Check if all subtasks are done/failed
-      const allDone = task.subTasks.every((st) => st.status === 'DONE' || st.status === 'FAILED');
+      const allDone =
+        taskData.subTasks?.every((st) => st.status === 'DONE' || st.status === 'FAILED') ?? false;
 
-      if (allDone && task.subTasks.length > 0) {
-        console.log(`[worker] Task ${taskId} completed`);
+      if (allDone && (taskData.subTasks?.length ?? 0) > 0) {
+        console.log(`[worker] Task ${taskId} completed in FreeLLMAPI`);
         break;
       }
 
       // Update task status in DB
+      const hasRunningSubtask =
+        taskData.subTasks?.some((st) => st.status === SubTaskStatus.RUNNING) ?? null;
       await prisma.task.update({
         where: { id: taskId },
         data: {
-          status: task.subTasks.some((st) => st.status === 'RUNNING') ? 'RUNNING' : 'QUEUED',
+          status: hasRunningSubtask ? TaskStatus.RUNNING : TaskStatus.QUEUED,
         },
       });
     } catch (error) {
-      console.error(`[worker] Error polling task ${taskId}:`, error);
-    }
-  }
-}
-
-async function notifyTelegramOnSubtaskComplete(
-  task: TaskResponse,
-  subtask: SubTaskResponse
-): Promise<void> {
-  if (!bot || TELEGRAM_ALLOWED_USER_ID.length === 0) return;
-
-  const logPreview = subtask.logs ? subtask.logs.slice(-500) : 'No logs';
-  const message =
-    `📋 Subtask ${subtask.status === 'DONE' ? '✅ Completed' : '❌ Failed'}\n` +
-    `Task: ${task.title}\n` +
-    `Agent: ${subtask.agent ?? 'unknown'}\n` +
-    `Branch: ${subtask.branch ?? 'N/A'}\n` +
-    `Status: ${subtask.status}\n` +
-    `Logs (last 500 chars):\n\`\`\`\n${logPreview}\n\`\`\``;
-
-  for (const userId of TELEGRAM_ALLOWED_USER_ID) {
-    try {
-      await bot.api.sendMessage(userId, message, { parse_mode: 'Markdown' });
-    } catch (error) {
-      console.error(`[telegram] Failed to send notification to ${userId}:`, error);
+      console.error(`[worker] Error polling task ${taskId} from FreeLLMAPI:`, error);
     }
   }
 }
@@ -279,6 +298,34 @@ async function notifyTelegramOnFailure(item: QueueItem): Promise<void> {
       await bot.api.sendMessage(userId, message);
     } catch (error) {
       console.error(`[telegram] Failed to send failure notification to ${userId}:`, error);
+    }
+  }
+}
+
+async function notifyTelegramOnSubtaskCompleteFromFreeLLMApi(
+  taskId: string,
+  subtask: FreeLLMApiSubTaskResponse
+): Promise<void> {
+  if (!bot || TELEGRAM_ALLOWED_USER_ID.length === 0) return;
+
+  // Fetch task title from DB
+  const task = await prisma.task.findUnique({ where: { id: taskId } });
+  const taskTitle = task?.title ?? taskId;
+
+  const logPreview = subtask.logs ? subtask.logs.slice(-500) : 'No logs';
+  const message =
+    `📋 Subtask ${subtask.status === 'DONE' ? '✅ Completed' : '❌ Failed'}\n` +
+    `Task: ${taskTitle}\n` +
+    `Agent: ${subtask.agent ?? 'unknown'}\n` +
+    `Branch: ${subtask.branch ?? 'N/A'}\n` +
+    `Status: ${subtask.status}\n` +
+    `Logs (last 500 chars):\n\`\`\`\n${logPreview}\n\`\`\``;
+
+  for (const userId of TELEGRAM_ALLOWED_USER_ID) {
+    try {
+      await bot.api.sendMessage(userId, message, { parse_mode: 'Markdown' });
+    } catch (error) {
+      console.error(`[telegram] Failed to send notification to ${userId}:`, error);
     }
   }
 }
